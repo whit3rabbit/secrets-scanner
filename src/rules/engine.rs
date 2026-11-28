@@ -1,9 +1,9 @@
 //! rules/engine.rs — Parse gitleaks-compatible TOML rules into a compiled scan engine.
 //!
-//! The engine deserializes the TOML ruleset into typed structs, compiles all
-//! regexes once at startup, and builds a single Aho-Corasick automaton from
-//! the union of all rule keywords. This enables O(n) scanning of file content
-//! regardless of how many rules exist.
+//! The engine deserializes the TOML ruleset into typed structs and builds a
+//! single Aho-Corasick automaton from the union of all rule keywords. Explicit
+//! TOML constructors compile detection regexes eagerly; bundled scanner paths
+//! defer them until keyword or unkeyworded RegexSet candidates pass path filters.
 //!
 //! # Architecture
 //!
@@ -14,6 +14,8 @@
 //!                                          └── Vec<CompiledRule> (regex + metadata)
 //! ```
 
+use std::sync::OnceLock;
+
 use aho_corasick::AhoCorasick;
 use regex::Regex;
 
@@ -22,7 +24,7 @@ pub use crate::rules::allowlist::CompiledAllowlist;
 #[path = "engine_builder.rs"]
 mod builder;
 
-/// A compiled rule ready for scanning. All regexes are pre-compiled.
+/// A rule ready for scanning, with its detection regex compiled eagerly or on first use.
 #[derive(Debug)]
 pub struct CompiledRule {
     /// Unique rule ID from the TOML config.
@@ -31,8 +33,8 @@ pub struct CompiledRule {
     /// Human-readable description.
     pub description: String,
 
-    /// Compiled detection regex.
-    pub regex: Option<regex::bytes::Regex>,
+    /// Detection regex, initialized on first use for lazy engines.
+    pub regex: Option<LazyRegex>,
 
     /// Minimum entropy threshold. `None` disables entropy gating for this rule.
     pub entropy_threshold: Option<f64>,
@@ -50,13 +52,65 @@ pub struct CompiledRule {
     pub secret_group: Option<usize>,
 }
 
+/// Detection regex that can be compiled once on demand.
+#[derive(Debug)]
+pub struct LazyRegex {
+    rule_id: Option<String>,
+    pattern: Option<String>,
+    compiled: OnceLock<Option<regex::bytes::Regex>>,
+}
+
+impl LazyRegex {
+    pub(super) fn new(rule_id: &str, pattern: &str) -> Self {
+        Self {
+            rule_id: Some(rule_id.to_owned()),
+            pattern: Some(pattern.to_owned()),
+            compiled: OnceLock::new(),
+        }
+    }
+
+    pub(super) fn with_compiled(regex: regex::bytes::Regex) -> Self {
+        Self {
+            rule_id: None,
+            pattern: None,
+            compiled: OnceLock::from(Some(regex)),
+        }
+    }
+
+    /// Get the compiled detection regex, compiling and caching it on first use.
+    /// Returns `None` if compilation fails; that failure is cached and logged.
+    pub fn get(&self) -> Option<&regex::bytes::Regex> {
+        self.compiled
+            .get_or_init(|| {
+                let (Some(pattern), Some(rule_id)) =
+                    (self.pattern.as_deref(), self.rule_id.as_deref())
+                else {
+                    return None;
+                };
+                match crate::rules::validation::compile_bytes_regex(pattern) {
+                    Ok(regex) => Some(regex),
+                    Err(error) => {
+                        log::warn!("[engine] Skipping rule '{rule_id}' — invalid regex: {error}");
+                        None
+                    }
+                }
+            })
+            .as_ref()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_compiled(&self) -> bool {
+        self.compiled.get().is_some()
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum RuleRef {
     Keyworded(usize),
     Unkeyworded(usize),
 }
 
-/// The compiled rule engine. Owns the Aho-Corasick automaton and all compiled rules.
+/// The rule engine. Owns the Aho-Corasick automaton and compiled or lazy rules.
 ///
 /// # Usage
 ///
@@ -135,7 +189,14 @@ impl RuleEngine {
     pub fn from_toml_reporting(
         toml_str: &str,
     ) -> Result<(Self, Vec<String>), crate::error::ScannerError> {
-        builder::build_from_toml(toml_str)
+        builder::build_from_toml(toml_str, false)
+    }
+
+    /// Build an engine that compiles detection regexes only after candidate
+    /// selection and path filtering. The caller must use rules already
+    /// validated at build or load time.
+    pub(crate) fn from_toml_lazy(toml_str: &str) -> Result<Self, crate::error::ScannerError> {
+        Ok(builder::build_from_toml(toml_str, true)?.0)
     }
 
     /// Returns a reference to the Aho-Corasick automaton.

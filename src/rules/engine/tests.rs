@@ -24,6 +24,15 @@ keywords = ["ghp_"]
 "#;
 
 #[test]
+fn lazy_regex_caches_compile_failure() {
+    let regex = LazyRegex::new("invalid-test", "(?=x)");
+
+    assert!(regex.get().is_none());
+    assert!(regex.is_compiled());
+    assert!(regex.get().is_none());
+}
+
+#[test]
 fn parses_minimal_toml() {
     let engine = RuleEngine::from_toml(MINIMAL_TOML).expect("should parse");
     assert_eq!(engine.rule_count(), 2);

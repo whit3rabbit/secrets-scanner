@@ -80,12 +80,12 @@ impl Scanner {
     /// 3. Bundled default (compiled into binary)
     pub fn new() -> Result<Self, ScannerError> {
         let toml_str = crate::rules::load_rules_for_scanner()?;
-        Ok(Self::from_engine(RuleEngine::from_toml(&toml_str)?))
+        Ok(Self::from_engine(RuleEngine::from_toml_lazy(&toml_str)?))
     }
 
     /// Create a scanner from the bundled (compiled-in) ruleset only.
     pub fn from_bundled() -> Result<Self, ScannerError> {
-        Ok(Self::from_engine(RuleEngine::from_toml(
+        Ok(Self::from_engine(RuleEngine::from_toml_lazy(
             crate::rules::BUNDLED_RULES,
         )?))
     }
@@ -101,8 +101,8 @@ impl Scanner {
     /// Strict gate for explicit `--rules`/`from_file` rulesets: it fails loudly
     /// (rather than silently scanning with a reduced rule set) if the ruleset has
     /// any uncompilable regex, empty ID, or duplicate ID. `new`/`from_bundled`
-    /// take the lenient [`RuleEngine::from_toml`] path because their
-    /// bundled/cached tiers are validated at build/update time.
+    /// use [`RuleEngine::from_toml_lazy`] after their selected rule sources have
+    /// been validated at load or build time.
     ///
     /// A single parse+compile pass does both jobs: [`RuleEngine::from_toml_reporting`]
     /// builds the engine and reports everything it had to drop or that is

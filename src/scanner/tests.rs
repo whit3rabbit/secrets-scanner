@@ -37,6 +37,81 @@ keywords = ["secret"]
 "#;
 
 #[test]
+fn lazy_detection_matches_eager_and_compiles_only_candidate_rules() {
+    let toml = r#"
+title = "lazy-test"
+
+[[rules]]
+id = "alpha"
+regex = 'alpha_[a-z]{4}'
+keywords = ["alpha_"]
+
+[[rules]]
+id = "beta"
+regex = 'beta_[a-z]{4}'
+keywords = ["beta_"]
+
+[[rules]]
+id = "path-mismatch"
+regex = 'gamma_[a-z]{4}'
+keywords = ["gamma_"]
+path = 'allowed\.txt$'
+
+[[rules]]
+id = "unkeyworded"
+regex = 'delta_[a-z]{4}'
+"#;
+    let bundled = Scanner::from_bundled().expect("bundled scanner should build");
+    assert!(bundled
+        .engine()
+        .rules()
+        .iter()
+        .filter_map(|rule| rule.regex.as_ref())
+        .all(|regex| !regex.is_compiled()));
+
+    let eager = Scanner::from_toml(toml).expect("eager engine should build");
+    let lazy =
+        Scanner::from_engine(RuleEngine::from_toml_lazy(toml).expect("lazy engine should build"));
+    assert!(eager.engine().rules().iter().all(|rule| {
+        rule.regex
+            .as_ref()
+            .expect("test rule has a detection regex")
+            .is_compiled()
+    }));
+
+    for rule in lazy.engine().rules() {
+        assert!(!rule
+            .regex
+            .as_ref()
+            .expect("test rule has a detection regex")
+            .is_compiled());
+    }
+
+    let content = "alpha_abcd gamma_wxyz delta_efgh";
+    let eager_findings = eager.scan_content("blocked.txt", content);
+    let lazy_findings = lazy.scan_content("blocked.txt", content);
+    let eager_rule_ids = eager_findings
+        .iter()
+        .map(|finding| finding.rule_id.as_str())
+        .collect::<Vec<_>>();
+    let lazy_rule_ids = lazy_findings
+        .iter()
+        .map(|finding| finding.rule_id.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(lazy_rule_ids, eager_rule_ids);
+    assert_eq!(lazy_rule_ids, ["alpha", "unkeyworded"]);
+
+    for rule in lazy.engine().rules() {
+        let compiled = rule
+            .regex
+            .as_ref()
+            .expect("test rule has a detection regex")
+            .is_compiled();
+        assert_eq!(compiled, rule.id == "alpha" || rule.id == "unkeyworded");
+    }
+}
+
+#[test]
 fn from_toml_rejects_invalid_custom_regex() {
     assert!(
         matches!(

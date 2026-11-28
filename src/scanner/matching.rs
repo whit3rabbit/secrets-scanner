@@ -125,7 +125,7 @@ fn next_line_end(content: &[u8], line_start: usize) -> usize {
         .unwrap_or(content.len())
 }
 
-/// Evaluates a single compiled rule regex over the content and populates findings.
+/// Compiles a selected rule's detection regex if needed, then populates findings.
 ///
 /// `captures_iter` yields non-overlapping leftmost matches, so one rule never
 /// produces the same span twice; distinct rules matching the same span are each
@@ -138,16 +138,19 @@ pub(super) fn check_rule_match_with_sink(
     content: &[u8],
     emit: &mut impl FnMut(Finding),
 ) {
-    let regex_re = match &rule.regex {
-        Some(re) => re,
-        None => return,
-    };
-
     if let Some(ref path_re) = rule.path_filter {
         if !path_re.is_match(path) {
             return;
         }
     }
+
+    let regex_re = match &rule.regex {
+        Some(re) => match re.get() {
+            Some(regex) => regex,
+            None => return,
+        },
+        None => return,
+    };
 
     let mut line_cursor = LineCursor::new(content);
     let mut allow_marker_cache: Option<(usize, usize, bool)> = None;

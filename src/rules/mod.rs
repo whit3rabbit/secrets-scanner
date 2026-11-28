@@ -13,7 +13,7 @@ use std::path::PathBuf;
 
 use crate::error::ScannerError;
 
-/// Core compiled rule engine (Aho-Corasick automaton + compiled regexes).
+/// Core rule engine (Aho-Corasick automaton + eagerly or lazily compiled regexes).
 pub mod engine;
 
 /// Compiled allowlist structures and evaluations.

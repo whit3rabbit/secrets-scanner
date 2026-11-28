@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Changed
+- **Breaking:** `CompiledRule.regex` now contains `LazyRegex`; callers that use
+  regex methods directly must resolve it with `get()`.
+- Bundled detection regexes compile only after keyword or `RegexSet` candidate
+  selection and path filtering, reducing startup work.
+
 ## v0.2.3 (2026-08-12)
 
 ### Security
